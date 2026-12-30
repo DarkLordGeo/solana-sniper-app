@@ -1,0 +1,43 @@
+#!/bin/sh
+# sniper start | stop | status | logs | update | uninstall
+set -eu
+dir=$(CDPATH= cd -- "$(dirname -- "$(readlink -f -- "$0" 2>/dev/null || echo "$0")")" && pwd)
+cd "$dir"
+port=$(sed -n 's/^SNIPER_PORT=//p' .env)
+url="http://127.0.0.1:$port/"
+# The file goes in as text: Docker from the snap store cannot read hidden folders.
+dc() { (set -a; . "$dir/.env"; cd /; docker compose -p solana-sniper-app -f - "$@" <"$dir/compose.yml"); }
+
+wait_up() {
+  printf 'Starting'
+  i=0
+  while ! curl -fsS -m 3 "${url}health" >/dev/null 2>&1; do
+    i=$((i + 1))
+    [ "$i" -lt 90 ] || { echo; echo "It did not start. The last messages:"; dc logs --tail 20 app; exit 1; }
+    printf .; sleep 1
+  done
+  echo; echo "Solana Sniper is running: $url"
+}
+show() {
+  [ -z "${SNIPER_NO_WINDOW:-}" ] || return 0
+  if command -v xdg-open >/dev/null 2>&1; then xdg-open "$url" >/dev/null 2>&1 || true
+  elif command -v open >/dev/null 2>&1; then open "$url" || true; fi
+}
+
+case "${1:-start}" in
+  start) dc up -d; wait_up; show ;;
+  open) show ;;
+  stop) dc stop; echo "Stopped. Your data is kept." ;;
+  status) dc ps ;;
+  logs) dc logs --tail 100 -f app ;;
+  update) dc pull; dc up -d; wait_up ;;
+  uninstall)
+    printf 'Delete Solana Sniper with its paper trades, saved keys and history? Type DELETE: '
+    read -r answer </dev/tty
+    [ "$answer" = DELETE ] || { echo "Nothing was changed."; exit 0; }
+    dc down --volumes
+    rm -f "$HOME/.local/bin/sniper" "$HOME/.local/share/applications/solana-sniper-app.desktop" "$dir/compose.yml" "$dir/.env" "$dir/sniper"
+    rmdir "$dir" 2>/dev/null || true
+    echo "Removed." ;;
+  *) echo "usage: sniper start | stop | status | logs | update | uninstall"; exit 2 ;;
+esac

@@ -1,0 +1,47 @@
+# Solana Sniper, paper trading only. Settings of this PC are in .env next to this file.
+name: solana-sniper-app
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: sniper
+      POSTGRES_DB: sniper
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?missing in .env}
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U sniper -d sniper"]
+      interval: 2s
+      timeout: 3s
+      retries: 60
+    restart: unless-stopped
+  app:
+    image: ${SNIPER_IMAGE:?missing in .env}
+    depends_on: { db: { condition: service_healthy } }
+    # Only this PC can open it.
+    ports: ["127.0.0.1:${SNIPER_PORT:-8788}:8787"]
+    environment:
+      DATABASE_URL: postgres://sniper:${DB_PASSWORD}@db:5432/sniper
+      INGESTION_MODE: live
+      AUTO_PAPER_TRADING: "false"
+      WALLETS_ENABLED: "false"
+      WALLET_FEED: "false"
+      # The free public service until the user picks another under Settings.
+      DEFAULT_SOLANA_WS_URL: wss://api.mainnet-beta.solana.com
+      DEFAULT_SOLANA_RPC_URL: https://api.mainnet-beta.solana.com
+      ENRICHMENT: auto
+      ENRICHMENT_MAX_CONCURRENCY: "2"
+      TERMINAL_MAX_POOL_SUBSCRIPTIONS: "4"
+      RECORD_MARKET_TRADES: "true"
+      # Recorded trades can grow by over 100 MB an hour: keep three days.
+      MARKET_TRADES_RETENTION_HOURS: ${KEEP_TRADES_HOURS:-72}
+      RUST_LOG: info,tower_http=warn,sqlx=warn
+    volumes: ["data:/data"]
+    # Also brings it back after "restart" in the application.
+    restart: unless-stopped
+    stop_grace_period: 30s
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+volumes:
+  db:
+  data:
